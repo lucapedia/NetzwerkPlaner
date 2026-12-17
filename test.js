@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {openDb, commit, stateAt, head, createPlan, savePlan, applyPlan, addUser, checkUser} from './server.js';
 import {apply, conflict} from './public/ops.js';
 import {cableLen, trayProject, trayBetween, rackFits, rackFreeU, freePort, diffOf} from './public/model.js';
@@ -166,4 +167,23 @@ test('Autorouting: nimmt die Trasse statt der Luftlinie, offene Enden', async ()
   // offenes Ende: Kabel endet am Punkt
   const o = new Map([['p', dev({model: 'rack42'})]]);
   assert.deepEqual(cablePoints({a: {dev: 'p', port: '1'}, b: {p: [2, 1, 0]}, via: []}, o).at(-1), [2, 1, 0]);
+});
+
+test('Demo ohne Server: Startdaten, Version speichern, Planung umsetzen', async () => {
+  const store = {};
+  globalThis.localStorage = {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }};
+  globalThis.location = {href: 'https://x.github.io/NetzwerkPlaner/'};
+  globalThis.fetch = async () => ({json: async () => JSON.parse(fs.readFileSync('public/demo-seed.json', 'utf8'))});
+  const {demoApi} = await import('./public/demo.js');
+  const seed = (await demoApi('/api/state')).body;
+  assert.equal(seed.version, 1);
+  assert.ok(Object.values(seed.objects).some(o => o.name === 'RACK-1'));
+  const add = [{op: 'create', id: 'demo-x', obj: dev({name: 'PC-X'})}];
+  assert.deepEqual((await demoApi('/api/versions', {author: 'T', comment: 'x', ops: add})).body, {version: 2});
+  const {id} = (await demoApi('/api/plans', {author: 'T', name: 'P'})).body;
+  await demoApi(`/api/plans/${id}`, {ops: [{op: 'update', id: 'demo-x', old: {name: 'PC-X'}, new: {name: 'PC-Y'}}]}, 'PUT');
+  assert.deepEqual((await demoApi(`/api/plans/${id}/apply`, {author: 'T', comment: 'y'})).body, {version: 3});
+  assert.equal((await demoApi('/api/state')).body.objects['demo-x'].name, 'PC-Y');
+  assert.equal((await demoApi('/api/versions', {author: 'T', comment: 'z', ops: add})).status, 409);
+  assert.equal(JSON.parse(store['netzplaner-demo']).versions.length, 3);
 });

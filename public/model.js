@@ -111,6 +111,8 @@ export function portEnd(objs, {dev, port, p: free}) {
   const d = objs.get(dev), p = pose(d, objs), l = portLayout(catOf(d), p.size).get(port);
   return l ? {pos: add(p.pos, orient(p, l.p)), n: orient(p, l.n)} : {pos: p.pos, n: null};
 }
+// Kabelende als Text: "Switch-1 Port 3" oder "offenes Ende"
+export const endLabel = (objs, e, word = '') => e.p ? 'offenes Ende' : `${objs.get(e.dev)?.name ?? '?'} ${word}${e.port}`;
 export const cablesAt = (objs, devId) =>
   [...objs].filter(([, o]) => o.kind === 'cable' && (o.a.dev === devId || o.b.dev === devId));
 // Belegung: Port → [{cid, cable, end ('a'|'b')}]
@@ -256,7 +258,7 @@ export const cableLen = (c, objs) => {
   return p ? polyLen(p) + (CABLES[c.type]?.slack ?? 0) : 0;
 };
 // Autorouting: kürzester Weg von a nach b über das Trassennetz (Dijkstra). Freie Strecken (zur Trasse hin,
-// zwischen Trassen, direkt) kosten detour-fach, damit der Weg die Trassen nutzt; Trassen gelten als verbunden,
+// zwischen Trassen) kosten detour-fach, damit der Weg die Trassen nutzt, die Luftlinie quer durch den Raum noch viel mehr; Trassen gelten als verbunden,
 // wo sie sich auf jump m nahekommen. Liefert die Wegpunkte für cable.via ([] = direkt).
 export function autoRoute(objs, a, b, {detour = 3, jump = 0.6} = {}) {
   const trays = [...objs].filter(([, o]) => o.kind === 'tray' && o.points.length > 1);
@@ -279,7 +281,7 @@ export function autoRoute(objs, a, b, {detour = 3, jump = 0.6} = {}) {
     ts.get(q.id).add(tq);
     free.push([end, `${q.id}@${tq}`, q.d]);
   }
-  free.push(['A', 'B', dist(a, b)]);
+  free.push(['A', 'B', dist(a, b) * (trays.length ? 20 : 1)]); // Luftlinie quer durch den Raum nur, wenn es keinen Trassenweg gibt
   const adj = new Map(), link = (x, y, w) => {
     (adj.get(x) ?? adj.set(x, []).get(x)).push([y, w]);
     (adj.get(y) ?? adj.set(y, []).get(y)).push([x, w]);
@@ -412,7 +414,14 @@ export function updateOp(id, fields) {
 }
 
 // ---------- Server ----------
+// Auf GitHub Pages (oder mit ?demo) gibt es keinen Server: demo.js antwortet im Browser
+export const DEMO = typeof location !== 'undefined' && (location.hostname.endsWith('github.io') || location.search.includes('demo'));
 export async function api(path, body, method) {
+  if (DEMO) {
+    const {status = 200, body: j} = await (await import('./demo.js')).demoApi(path, body, method);
+    if (status >= 400 && status !== 409) throw new Error(j.error);
+    return j;
+  }
   const r = await fetch(path, body === undefined ? undefined :
     {method: method ?? 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
   const j = await r.json().catch(() => ({}));

@@ -82,7 +82,7 @@ export function renderTopology(host, onOpen3d) {
   for (const [id, [x, y]] of pos) {
     const d = objs.get(id), c = catOf(d), r = ring(id);
     const g = svgEl('g', {class: 'node', transform: `translate(${x - NW / 2},${y - NH / 2})`});
-    g.append(svgEl('rect', {width: NW, height: NH, rx: 5, fill: '#fff', stroke: r ?? '#c5ced6', 'stroke-width': r ? 2.5 : 1}));
+    g.append(svgEl('rect', {width: NW, height: NH, rx: 5, fill: '#fff', stroke: r ?? '#3a444e', 'stroke-width': r ? 2.5 : 1}));
     g.append(svgEl('rect', {width: 5, height: NH, fill: c.color}));
     g.append(svgEl('text', {x: 14, y: 19, class: 'name'}, d.name));
     g.append(svgEl('text', {x: 14, y: 35, class: 'model'}, c.name));
@@ -106,7 +106,7 @@ function exportSvg(svg, name) {
   out.setAttribute('height', b.height + 2 * pad);
   out.setAttribute('xmlns', NS);
   out.prepend(svgEl('style', {}, `text{font-family:"Segoe UI",system-ui,sans-serif}.name{font-weight:600;font-size:13px;fill:#1b2a3a}
-    .model{font-size:11px;fill:#687788}.port{font-size:10px;fill:#687788}`));
+    .model{font-size:11px;fill:#687788}.port{font-size:10px;fill:#687788}.node>rect:first-child{fill:#fff}`));
   out.prepend(svgEl('rect', {x: b.x - pad, y: b.y - pad, width: b.width + 2 * pad, height: b.height + 2 * pad, fill: '#ffffff'}));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(out)], {type: 'image/svg+xml'}));

@@ -1,6 +1,6 @@
 // Frontansicht eines Geräts mit seinen Anschlüssen – wie das echte Gerät von vorn:
 // RJ45 in Blöcken zu 12 (ungerade oben, gerade unten), SFP-Ports rechts daneben.
-import {S, catOf, portsOf, portUse, portCap, cableColor, trace, portCfg, vlanByVid} from './model.js';
+import {S, catOf, portsOf, portUse, portCap, cableColor, trace, portCfg, vlanByVid, endLabel} from './model.js';
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -36,9 +36,9 @@ export function portPanel(devId, {pick = false, onPick, onCable, onFree, onMove,
     const end = trace(S.objects, devId, p).at(-1);
     const who = u.map(x => {
       const o = x.cable[x.end === 'a' ? 'b' : 'a'];
-      return `${x.cable.name || 'Kabel'} → ${S.objects.get(o.dev)?.name ?? '?'} Port ${o.port}`;
+      return `${x.cable.name || 'Kabel'} → ${endLabel(S.objects, o, 'Port ')}`;
     });
-    if (u.length && end.cid && end.cid !== u[0].cid) who.push(`durchverbunden bis ${S.objects.get(end.dev)?.name} Port ${end.port}`);
+    if (u.length && end.cid && end.cid !== u[0].cid) who.push(`durchverbunden bis ${endLabel(S.objects, end, 'Port ')}`);
     const info = [cfg.desc, c.vlans && (cfg.vlan || cfg.tagged) ? `VLAN ${cfg.vlan ?? 1}${cfg.tagged?.length ? `, tagged ${cfg.tagged.join(', ')}` : ''}` : ''].filter(Boolean);
     b.title = `Port ${p}${info.length ? ` (${info.join('; ')})` : ''}: ${who.join(', ') || 'frei'}`;
     b.setAttribute('aria-label', b.title);

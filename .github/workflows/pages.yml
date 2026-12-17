@@ -1,0 +1,33 @@
+# Demo ohne Server auf GitHub Pages: public/ plus Three.js, die Daten kommen aus public/demo-seed.json
+name: Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: pages
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: |
+          cp -r public _site
+          mkdir -p _site/three/examples
+          cp -r node_modules/three/build _site/three/
+          cp -r node_modules/three/examples/jsm _site/three/examples/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

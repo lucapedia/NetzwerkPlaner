@@ -3,7 +3,7 @@ import {FLOORS, CATALOG, CABLES, TRAYS, CABLE_COLORS, VLAN_COLORS} from './confi
 import {
   S, subscribe, emit, act, undo, redo, open, saveVersion, createPlan, applyPlan, discardPlan, viewVersion, poll,
   dropConflicts, updateOp, catOf, floorById, pose, portsOf, cablesAt, cableLen, polyLen, bom, rackDevices, rackFreeU,
-  viaPos, r3, api, author, portUse, cableColor, trace, checks,
+  viaPos, r3, api, author, portUse, cableColor, trace, checks, autoRoute, portEnd, freePorts, endLabel,
   vlans, vlanByVid, portCfg, linkVlan, parsePorts, parseVids,
 } from './model.js';
 import {portPanel} from './ports.js';
@@ -142,6 +142,7 @@ function remove() {
 }
 function duplicate() {
   const o = S.objects.get(S.selId);
+  if (o?.kind === 'cable' && !S.viewing) return duplicateCable(o);
   if (!o || o.kind !== 'device' || S.viewing) return;
   const c = catOf(o), id = crypto.randomUUID(), copy = {...structuredClone(o), name: scene.deviceName(c)};
   if (o.rack) {
@@ -153,6 +154,21 @@ function duplicate() {
   S.selId = id;
   emit();
   toast(`${copy.name} angelegt.`);
+}
+// Zweites Kabel auf demselben Weg, an beiden Geräten auf den nächsten unbenutzten Port
+function duplicateCable(o) {
+  const end = e => {
+    if (e.p) return e;
+    const free = freePorts(S.objects, e.dev), used = portUse(S.objects, e.dev), port = free.find(p => !used.has(p)) ?? free[0];
+    return port && {dev: e.dev, port};
+  };
+  const a = end(o.a), b = end(o.b);
+  if (!a || !b) return toast(`An ${S.objects.get((a ? o.b : o.a).dev).name} ist kein Port mehr frei.`, 'bad');
+  const id = crypto.randomUUID(), copy = {...structuredClone(o), a, b, name: scene.cableName()};
+  act([{op: 'create', id, obj: copy}]);
+  S.selId = id;
+  emit();
+  toast(`${copy.name} angelegt, parallel zu ${o.name}.`);
 }
 function rotate(deg) {
   const d = S.objects.get(S.selId);
@@ -350,10 +366,10 @@ function renderStage() {
       : scene.navMode() === 'walk' ? kb(['W'], ['A'], ['S'], ['D'], ' läuft, ', ['Leertaste'], ' springt, ', ['Shift'], ' rennt, ', ['Bild auf/ab'], ' wechselt die Etage. ', ['Esc'], ' beendet.')
     : place && S.view === 'rack' ? kb('Klicke auf eine freie Höheneinheit, um ', place.name, ' einzubauen. ', ['Esc'], ' beendet.')
       : place ? kb('Klicke in die Szene, um ', place.name, ' zu platzieren', place.ru ? ' oder auf ein Rack, um es einzubauen' : '', '. ', ['Shift'], '-Klick setzt mehrere, ', ['Esc'], ' beendet.')
-        : S.tool === 'tray' ? (d?.n ? kb(['Enter'], ' oder Doppelklick beendet die Trasse, ', ['Rücktaste'], ' nimmt den letzten Punkt zurück, ', ['Shift'], ' setzt senkrecht.')
+        : S.tool === 'tray' ? (d?.n ? kb(['Enter'], ' oder Doppelklick beendet die Trasse, ', ['Rücktaste'], ' nimmt den letzten Punkt zurück, ', ['X'], ['Y'], ['Z'], ' sperrt die Achse, ', ['Shift'], ' setzt senkrecht.')
           : kb(`Klicke den Startpunkt der Trasse. Punkte liegen ${num(S.workHeight, 1)} m über dem Boden. Vorhandene Trassenpunkte rasten ein.`))
-          : S.tool === 'cable' ? (d?.started ? kb('Klicke auf Trassen oder setze freie Punkte. Ein Klick auf das Zielgerät beendet das Kabel. ', ['Shift'], ' setzt senkrecht.')
-            : kb('Klicke auf das Gerät, an dem das Kabel beginnt.'))
+          : S.tool === 'cable' ? (d?.started ? kb('Klicke auf Trassen oder setze freie Punkte, ', ['X'], ['Y'], ['Z'], ' sperrt die Achse. Klick auf Zielgerät oder Buchse verbindet, ', ['Enter'], ' beendet mit offenem Ende. Ohne Wegpunkte geht das Kabel automatisch über die Trassen.')
+            : kb('Klicke auf das Gerät oder die Buchse, an der das Kabel beginnt.'))
             : S.view === 'topo' ? kb('Klick wählt aus, Doppelklick zeigt das Gerät in 3D. Mausrad zoomt, Ziehen verschiebt.')
               : S.view === 'rack' ? kb('Geräte per Ziehen umsetzen. Zum Einbauen ein Gerät im Katalog wählen und auf eine freie Höheneinheit klicken.')
                 : S.view === '2d' ? kb('Ziehen verschiebt die Ansicht, Mausrad zoomt. Geräte lassen sich direkt ziehen.')
@@ -477,6 +493,7 @@ function renderProps() {
         style: `--c:${col}`, title: n, 'aria-label': n, disabled: ro, onclick: () => act([updateOp(id, {color: col})])})))));
     for (const [end, label] of [['a', 'Von'], ['b', 'Nach']]) {
       const e = o[end];
+      if (e.p) { P.push(row(label, 'Offenes Ende', h('small', {class: 'muted'}, ` x ${num(e.p[0], 2)}  z ${num(e.p[2], 2)} m`))); continue; }
       P.push(row(label, go(e.dev), h('select', {class: 'port-sel', disabled: ro, 'aria-label': `Port ${label}`,
         onchange: ev => act([updateOp(id, {[end]: {...e, port: ev.target.value}})])},
       portOptions(e.dev, id, e.port).map(pt => h('option', {value: pt, selected: pt === e.port}, `Port ${pt}`)))));
@@ -484,6 +501,14 @@ function renderProps() {
     P.push(row('Länge', h('b', {}, `${num(cableLen(o, S.objects), 1)} m`), h('small', {class: 'muted'}, ` inkl. ${num(t.slack, 1)} m Zuschlag`)));
     const trays = new Set(o.via.filter(w => w.tray).map(w => w.tray));
     P.push(row('Verlauf', `${o.via.length} Wegpunkte, ${trays.size} Trassen`));
+    if (!ro) P.push(h('div', {class: 'actions'},
+      h('button', {class: 'btn', title: 'Kürzester Weg über die Trassen, ersetzt die Wegpunkte', onclick: () => {
+        const via = autoRoute(S.objects, portEnd(S.objects, o.a).pos, portEnd(S.objects, o.b).pos);
+        if (!via.length) return toast('Keine Trasse in der Nähe, das Kabel bleibt direkt.');
+        act([updateOp(id, {via})]);
+        toast(`${o.name} über ${new Set(via.map(w => w.tray)).size} Trassen geführt.`);
+      }}, 'Über Trassen führen'),
+      h('button', {class: 'btn', onclick: duplicate, title: 'Paralleles Kabel auf die nächsten freien Ports (Strg+D)'}, 'Duplizieren')));
     if (!ro) P.push(editHelp());
   }
   if (!ro) P.push(h('div', {class: 'actions end'},
@@ -598,8 +623,8 @@ function renderDetail() {
     const t = trace(S.objects, id, port), end = t.at(-1), via = t.length > 2 && end.cid !== u.cid;
     return h('button', {type: 'button', class: 'conn-link', onclick: () => selectCable(u.cid), title: 'Kabel auswählen'},
       h('i', {class: 'sw line', style: `background:${cableColor(u.cable)}`}), h('b', {}, u.cable.name || 'Kabel'),
-      h('span', {}, `${S.objects.get(o.dev)?.name ?? '?'} ${o.port}`),
-      via ? h('small', {}, `bis ${S.objects.get(end.dev)?.name ?? '?'} ${end.port}`) : null,
+      h('span', {}, endLabel(S.objects, o)),
+      via ? h('small', {}, `bis ${endLabel(S.objects, end)}`) : null,
       h('small', {}, `${num(cableLen(u.cable, S.objects), 1)} m`));
   };
   const rows = ports.map(p => {
@@ -638,7 +663,7 @@ function renderDetail() {
       if (!us.length) return [[...base, '', '', '']];
       return us.map(u => {
         const o = u.cable[u.end === 'a' ? 'b' : 'a'], end = trace(S.objects, id, p).at(-1);
-        return [...base, u.cable.name, `${S.objects.get(o.dev)?.name} ${o.port}`, end.cid !== u.cid ? `${S.objects.get(end.dev)?.name} ${end.port}` : ''];
+        return [...base, u.cable.name, endLabel(S.objects, o), end.cid !== u.cid ? endLabel(S.objects, end) : ''];
       });
     })]);
   // Enter springt wie in einer Tabelle eine Zeile tiefer (statt den Dialog zu schließen)
@@ -727,8 +752,12 @@ function renderBom() {
     ...removed.map(r => ['Rückbau ' + r.group, r.name, r.qty, r.unit])]);
   // Kabelliste zum Beschriften: beide Enden, Durchverbindung, Länge
   const cableCsv = () => {
-    const end = e => [S.objects.get(e.dev)?.name ?? '?', e.port];
-    const far = e => { const t = trace(S.objects, e.dev, e.port).at(-1); return t.dev === e.dev ? '' : `${S.objects.get(t.dev)?.name} ${t.port}`; };
+    const end = e => e.p ? ['offen', ''] : [S.objects.get(e.dev)?.name ?? '?', e.port];
+    const far = e => {
+      if (e.p) return '';
+      const t = trace(S.objects, e.dev, e.port).at(-1);
+      return t.dev === e.dev ? '' : t.p ? 'offen' : `${S.objects.get(t.dev)?.name} ${t.port}`;
+    };
     const colorName = c => Object.entries(CABLE_COLORS).find(([, v]) => v === c.color)?.[0] ?? 'wie Typ';
     downloadCsv('kabelliste', [['Kabel', 'Typ', 'Farbe', 'Von', 'Port', 'Nach', 'Port', 'Länge m', 'Endstellen'],
       ...[...S.objects].filter(([, c]) => c.kind === 'cable').sort(([, a], [, b]) => (a.name ?? '').localeCompare(b.name ?? '', 'de', {numeric: true}))

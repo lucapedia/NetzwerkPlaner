@@ -14,7 +14,7 @@ import {BokehPass} from 'three/addons/postprocessing/BokehPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {FLOORS, OUTLINE, CABLES, TRAYS} from './config.js';
 import {
-  S, emit, act, catOf, floorById, floorAt, pose, cablePoints, portLayout, portEnd, PORT, roundPath, trayProject, viaPos,
+  S, emit, act, catOf, floorById, floorAt, pose, cablePoints, portLayout, portEnd, PORT, autoRoute, roundPath, trayProject, viaPos,
   freePort, freePorts, portsOf, cableColor, rackFreeU, rackDevices, r3, dist, lerp, polyLen,
 } from './model.js';
 
@@ -27,7 +27,7 @@ let view, canvas, renderer, labels, scene, persp, ortho, orbit3d, orbit2d, grid,
 const proxy = new THREE.Object3D(); // Träger für das Verschiebe-Kreuz
 let layer, draftLayer, W = 1, H = 1;
 const floorsGfx = new Map(), lineMats = new Set();
-let devMeshes = [], handleSprites = [], polylines = [];
+let devMeshes = [], handleSprites = [], polylines = [], portMeshes = [];
 let hoverId = null, drag = null, down = null, draft = null, cursor = null, focusAnim = null;
 let composer, bokeh, pivot, orbiting = false, dof = true, grab = null, lastE = null;
 const axisGroup = new THREE.Group();
@@ -59,15 +59,15 @@ export function init(el) {
   el.append(labels.domElement);
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color('#eef1f0');
-  scene.add(new THREE.HemisphereLight('#ffffff', '#9aa4ad', 2.1));
+  scene.background = new THREE.Color('#0f1418');
+  scene.add(new THREE.HemisphereLight('#ffffff', '#4a545e', 2.1));
   const sun = new THREE.DirectionalLight('#ffffff', 1.3);
   sun.position.set(25, 50, 15);
   scene.add(sun);
-  grid = new THREE.GridHelper(200, 200, '#cfd7d5', '#dfe5e3');
+  grid = new THREE.GridHelper(200, 200, '#2a333b', '#1b2229');
   grid.position.set(site.cx, -0.22, site.cz);
   scene.add(grid);
-  workGrid = new THREE.GridHelper(Math.max(site.w, site.d) + 10, Math.max(site.w, site.d) + 10, COL.sel, '#f3b48c');
+  workGrid = new THREE.GridHelper(Math.max(site.w, site.d) + 10, Math.max(site.w, site.d) + 10, COL.sel, '#7a3f1c');
   workGrid.material.transparent = true;
   workGrid.material.opacity = 0.35;
   workGrid.position.set(site.cx, 0, site.cz);
@@ -199,11 +199,11 @@ function frame(t) {
 
 function placeholder(f) {
   const g = new THREE.Group();
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(site.w, 0.2, site.d), new THREE.MeshStandardMaterial({color: '#e4e8e7'}));
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(site.w, 0.2, site.d), new THREE.MeshStandardMaterial({color: '#28313a'}));
   slab.position.set(site.cx, -0.1, site.cz);
   g.add(slab);
-  const wallMat = new THREE.MeshStandardMaterial({color: '#c4ccd3'});
-  const edgeMat = new THREE.LineBasicMaterial({color: '#8592a0'});
+  const wallMat = new THREE.MeshStandardMaterial({color: '#46515c'});
+  const edgeMat = new THREE.LineBasicMaterial({color: '#6f7d8a'});
   OUTLINE.forEach((a, i) => {
     const b = OUTLINE[(i + 1) % OUTLINE.length], dx = b[0] - a[0], dz = b[1] - a[1];
     const wall = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(dx, dz) + 0.2, f.height, 0.2), wallMat);
@@ -248,7 +248,7 @@ function buildBuilding() {
   }
   // Benannte Objekte aus Blender (Tisch, Werkbank, Trasse …) als Umriss + Name in der Draufsicht
   fetch('site/landmarks.json').then(r => r.ok ? r.json() : []).then(list => {
-    const mat = new THREE.LineBasicMaterial({color: '#5c6b7a'});
+    const mat = new THREE.LineBasicMaterial({color: '#7f8c99'});
     for (const m of list) {
       const g = floorsGfx.get(m.floor)?.marks;
       if (!g) continue;
@@ -373,6 +373,7 @@ export function rebuild() {
   updateVisibility();
   clear(layer);
   devMeshes = [];
+  portMeshes = [];
   handleSprites = [];
   polylines = [];
   const objs = S.objects;
@@ -457,7 +458,7 @@ function drawDevice(id, d, objs, ghost = false) {
       .multiply(new THREE.Quaternion().setFromAxisAngle(UPV, THREE.MathUtils.degToRad(p.rot)));
     mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 30),
       new THREE.LineBasicMaterial({color: ring ?? (rack ? '#1b2a3a' : '#ffffff'), transparent: true, opacity: ring ? 1 : 0.5})));
-    if (!ghost) addPorts(mesh, c, p.size);
+    if (!ghost) addPorts(mesh, c, p.size, id);
   } else if (c.units) {
     mesh = new THREE.Mesh(new THREE.PlaneGeometry(c.size[0], c.size[2]),
       new THREE.MeshBasicMaterial({color: ghost ? '#ffffff' : c.color, depthTest: false}));
@@ -494,15 +495,17 @@ const SHAPES = {
   bullet: () => new THREE.CylinderGeometry(0.42, 0.5, 1, 24),
 };
 // Buchsen als dunkle Vertiefungen auf der Gehäusefläche, SFP heller und breiter
-function addPorts(mesh, c, size) {
-  const all = [...portLayout(c, size).values()];
+function addPorts(mesh, c, size, id) {
+  const all = [...portLayout(c, size)].map(([name, x]) => ({...x, name}));
   for (const sfp of [false, true]) {
     const list = all.filter(x => x.sfp === sfp);
     if (!list.length) continue;
     const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({color: sfp ? '#8d99a6' : '#14181d'}), list.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = sfp ? new THREE.Vector3(0.0135, 0.0095, 0.002) : new THREE.Vector3(PORT.w, PORT.h, 0.002);
     list.forEach((x, i) => im.setMatrixAt(i, m.compose(new THREE.Vector3(...x.p), q.setFromUnitVectors(ZV, new THREE.Vector3(...x.n)), sc)));
+    im.userData = {dev: id, names: list.map(x => x.name)};
     mesh.add(im);
+    portMeshes.push(im);
   }
 }
 // Stecker am Kabelende: RJ45 klar mit Knickschutz in Kabelfarbe, LWL blau
@@ -581,7 +584,7 @@ function drawDraft() {
   clear(draftLayer);
   if (!draft || !cursor) return;
   const start = draft.kind === 'tray' ? draft.points.at(-1)
-    : draft.via.length ? viaPos(draft.via.at(-1), S.objects) : draft.a && pose(S.objects.get(draft.a.dev), S.objects).pos;
+    : draft.via.length ? viaPos(draft.via.at(-1), S.objects) : draft.a && portEnd(S.objects, draft.a).pos;
   if (draft.kind === 'tray' && draft.points.length > 1)
     draftLayer.add(line(draft.points, {color: TRAYS[S.trayType].color, width: 8, depthTest: false, order: 20}));
   if (draft.kind === 'cable' && draft.a) {
@@ -589,6 +592,11 @@ function drawDraft() {
     if (pts.length > 1) draftLayer.add(line(pts, {color: CABLES[S.cableType].color, width: 3, depthTest: false, order: 20}));
   }
   if (start) draftLayer.add(line([start, cursor.p], {color: COL.sel, width: 2, dashed: true, depthTest: false, order: 21}));
+  if (start && draft.axis) { // gesperrte Achse durch den letzten Punkt
+    const [dv, color] = AXES[draft.axis], q = new THREE.Vector3(...start);
+    draftLayer.add(line([q.clone().addScaledVector(dv, -500).toArray(), q.clone().addScaledVector(dv, 500).toArray()],
+      {color, width: 1.5, depthTest: false, order: 19}));
+  }
   if (start) {
     const l = label(`${dist(start, cursor.p).toFixed(2)} m`, 'measure');
     l.position.fromArray(cursor.p);
@@ -786,13 +794,15 @@ function onMove(e) {
     // Vorschau beim Zeichnen
     if (draft || S.tool !== 'select') {
       let p = null, snap = false;
+      const last = draftLast();
       if (S.tool === 'cable') {
-        const h = pick(e);
-        if (h?.kind === 'device') { p = pose(S.objects.get(h.id), S.objects).pos; snap = true; }
-        else { const t = traySnap(e); if (t) { p = t.p; snap = true; } }
+        const ph = portAt(e), h = ph ? null : pick(e);
+        if (ph) { p = portEnd(S.objects, ph).pos; snap = true; }
+        else if (h?.kind === 'device') { p = pose(S.objects.get(h.id), S.objects).pos; snap = true; }
+        else if (!draft?.axis) { const t = traySnap(e); if (t) { p = t.p; snap = true; } }
       }
-      if (S.tool === 'tray') { p = vertexSnap(e); snap = !!p; }
-      const last = draft?.kind === 'tray' ? draft.points.at(-1) : draft?.via?.length ? viaPos(draft.via.at(-1), S.objects) : null;
+      if (S.tool === 'tray' && !draft?.axis) { p = vertexSnap(e); snap = !!p; }
+      if (!p && draft?.axis && last) p = axisPoint(e, last, draft.axis);
       p ??= (S.tool === 'cable' ? cablePoint : workPoint)(e, e.shiftKey && last);
       cursor = p && {p, snap};
       drawDraft();
@@ -875,9 +885,10 @@ function place(e) {
 
 function trayClick(e) {
   draft ??= {kind: 'tray', points: []};
-  const last = draft.points.at(-1), p = vertexSnap(e) ?? workPoint(e, e.shiftKey && last);
+  const last = draft.points.at(-1), p = draft.axis && last ? axisPoint(e, last, draft.axis) : vertexSnap(e) ?? workPoint(e, e.shiftKey && last);
   if (!p || (last && dist(last, p) < 0.01)) return;
   draft.points.push(p);
+  draft.axis = null;
   drawDraft();
   emit('draft');
 }
@@ -888,6 +899,7 @@ export function finishDraft() {
     act([{op: 'create', id, obj: {kind: 'tray', name: nextName('T', 'tray'), type: S.trayType, points: draft.points}}]);
     toast('Trasse angelegt');
   }
+  if (draft?.kind === 'cable' && draft.a && draft.via.length) return finishCable({p: r3(viaPos(draft.via.at(-1), S.objects))}, draft.via.slice(0, -1));
   draft = null;
   drawDraft();
   emit('draft');
@@ -928,33 +940,58 @@ export function startCable(dev, port) {
   drawDraft();
   emit('draft');
 }
+// Kabel anlegen. b = {dev, port} oder offenes Ende {p}. Ohne eigene Wegpunkte zwischen zwei Geräten: automatisch über Trassen.
+function finishCable(b, via = draft.via) {
+  const A = S.objects.get(draft.a.dev), routed = !b.p && !via.length;
+  if (routed) via = autoRoute(S.objects, portEnd(S.objects, draft.a).pos, portEnd(S.objects, b).pos);
+  const id = crypto.randomUUID(), ra = A.rack, sameRack = ra && ra === S.objects.get(b.dev)?.rack;
+  S.selId = id;
+  act([{op: 'create', id, obj: {kind: 'cable', name: cableName(), type: sameRack ? 'patch' : S.cableType, a: draft.a, b, via}}]);
+  toast(b.p ? `Kabel ab ${A.name} Port ${draft.a.port} verlegt, Ende offen`
+    : `Kabel ${A.name} Port ${draft.a.port} → ${S.objects.get(b.dev).name} Port ${b.port} verlegt${routed && via.length ? ', automatisch über Trassen' : ''}`);
+  draft = null;
+  drawDraft();
+  emit('draft');
+}
+export const cableName = () => nextName('K', 'cable');
+// Buchse am 3D-Modell unter dem Zeiger: {dev, port}
+function portAt(e) {
+  if (!portMeshes.length) return null;
+  setRay(e);
+  const h = ray.intersectObjects(portMeshes, false)[0];
+  return h ? {dev: h.object.userData.dev, port: h.object.userData.names[h.instanceId]} : null;
+}
+function draftLast() {
+  if (!draft) return null;
+  if (draft.kind === 'tray') return draft.points.at(-1) ?? null;
+  return draft.via.length ? viaPos(draft.via.at(-1), S.objects) : draft.a ? portEnd(S.objects, draft.a).pos : null;
+}
+// Punkt auf der gesperrten Achse durch last, dem Zeiger am nächsten
+function axisPoint(e, last, axis) {
+  setRay(e);
+  const d = AXES[axis][0], p0 = new THREE.Vector3(...last), q = new THREE.Vector3();
+  ray.ray.distanceSqToSegment(p0.clone().addScaledVector(d, -1e3), p0.clone().addScaledVector(d, 1e3), null, q);
+  return r3(q.toArray());
+}
 async function cableClick(e) {
-  const h = pick(e);
-  if (h?.kind === 'device') {
-    const ep = await endpoint(h.id, draft?.a?.dev);
+  const ph = portAt(e), h = ph ? null : pick(e);
+  if (ph || h?.kind === 'device') {
+    if (ph && !freePorts(S.objects, ph.dev).includes(ph.port)) return toast(`Port ${ph.port} an ${S.objects.get(ph.dev).name} ist schon belegt.`);
+    const ep = ph ?? await endpoint(h.id, draft?.a?.dev);
     if (!ep) return;
     if (!draft?.a) return startCable(ep.dev, ep.port);
     if (ep.dev === draft.a.dev) return;
-    const id = crypto.randomUUID();
-    S.selId = id;
-    const ra = S.objects.get(draft.a.dev).rack, sameRack = ra && ra === S.objects.get(ep.dev).rack;
-    act([{op: 'create', id, obj: {kind: 'cable', name: nextName('K', 'cable'), type: sameRack ? 'patch' : S.cableType,
-      a: draft.a, b: ep, via: draft.via}}]);
-    const A = S.objects.get(draft.a.dev).name, B = S.objects.get(ep.dev).name;
-    toast(`Kabel ${A} Port ${draft.a.port} → ${B} Port ${ep.port} verlegt`);
-    draft = null;
-    drawDraft();
-    emit('draft');
-    return;
+    return finishCable(ep);
   }
-  if (!draft?.a) return toast('Klicke zuerst auf das Gerät, an dem das Kabel beginnt.');
-  const last = draft.via.length ? viaPos(draft.via.at(-1), S.objects) : pose(S.objects.get(draft.a.dev), S.objects).pos;
-  const t = traySnap(e);
+  if (!draft?.a) return toast('Klicke zuerst auf das Gerät oder die Buchse, an der das Kabel beginnt.');
+  const last = draftLast();
+  const t = !draft.axis && traySnap(e);
   if (t) draft.via.push({tray: t.tray, t: t.t});
   else {
-    const p = cablePoint(e, e.shiftKey && last);
+    const p = draft.axis ? axisPoint(e, last, draft.axis) : cablePoint(e, e.shiftKey && last);
     if (p) draft.via.push({p});
   }
+  draft.axis = null;
   drawDraft();
   emit('draft');
 }
@@ -987,7 +1024,7 @@ function onDbl(e) {
     act([{op: 'update', id: h.id, old: {points: o.points}, new: {points}}]);
   } else {
     // Steuerpunkte: Gerät A, via..., Gerät B. Gesucht ist der Abschnitt, in dem der Klickpunkt liegt.
-    const ctrl = [pose(S.objects.get(o.a.dev), S.objects).pos, ...o.via.map(w => viaPos(w, S.objects)), pose(S.objects.get(o.b.dev), S.objects).pos];
+    const ctrl = [portEnd(S.objects, o.a).pos, ...o.via.map(w => viaPos(w, S.objects)), portEnd(S.objects, o.b).pos];
     let best = 0, bd = Infinity;
     for (let i = 1; i < ctrl.length; i++) {
       if (o.via[i - 2]?.tray && o.via[i - 1]?.tray === o.via[i - 2]?.tray) continue; // Abschnitt läuft in der Trasse
@@ -1030,6 +1067,12 @@ export const toggleDof = () => (dof = !dof);
 const AXES = {x: [new THREE.Vector3(1, 0, 0), '#e8473f'], y: [new THREE.Vector3(0, 0, -1), '#6cbf3a'], z: [new THREE.Vector3(0, 1, 0), '#3d7fe0']};
 export function grabKey(e) {
   const k = e.key.toLowerCase(), axisOk = k in AXES && !(is2d() && k === 'z');
+  if (draft && !grab && axisOk && draftLast()) { // beim Zeichnen: nächster Punkt auf dieser Achse (nochmal = frei)
+    draft.axis = draft.axis === k ? null : k;
+    if (lastE) onMove(lastE);
+    emit('draft');
+    return true;
+  }
   if (grab) {
     if (axisOk) { grab.axis = grab.axis === k ? null : k; showAxis(); grabMove(lastE); }
     else if (e.key === 'Escape') grabEnd(false);
