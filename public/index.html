@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetzwerkPlaner</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231b2a3a'/><path d='M8 22V10l8 6 8-6v12' stroke='%23ff6a13' stroke-width='3' fill='none' stroke-linejoin='round'/></svg>">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/"}}</script>
+</head><body>
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1b2a3a"/><path d="M8 22V10l8 6 8-6v12" stroke="#ff6a13" stroke-width="3" fill="none" stroke-linejoin="round"/></svg>NetzwerkPlaner</div>
+  <div class="ws-wrap">
+    <button id="ws" class="ws" aria-haspopup="menu"><span class="ws-kind" id="wsKind"></span><span class="ws-name" id="wsName"></span></button>
+    <div id="menu" class="menu" role="menu" hidden></div>
+  </div>
+  <nav id="views" class="views" aria-label="Ansicht"></nav>
+  <div class="spacer"></div>
+  <span id="status" class="status"></span>
+  <button id="undo" class="icon-btn" title="Rückgängig (Strg+Z)" aria-label="Rückgängig"></button>
+  <button id="redo" class="icon-btn" title="Wiederholen (Strg+Y)" aria-label="Wiederholen"></button>
+  <button id="primary" class="btn primary" title="Strg+S"></button>
+  <button id="user" class="user"></button>
+</header>
+
+<aside class="left">
+  <label class="search"><span id="searchIcon"></span><input id="search" type="search" placeholder="Gerät, Kabel oder Trasse suchen" aria-label="Suchen"></label>
+  <div id="results" hidden></div>
+  <div id="catalog"></div>
+</aside>
+
+<main id="stage">
+  <div id="scene"></div>
+  <div id="diagram" hidden></div>
+  <div id="banner" class="banner" hidden></div>
+  <div id="floors" class="floors" aria-label="Etage"></div>
+  <div id="dock" class="dock" aria-label="Werkzeuge"></div>
+  <div id="hint" class="hint"></div>
+  <div id="coords" class="coords"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</main>
+
+<aside class="right">
+  <nav id="tabs" class="tabs"></nav>
+  <div id="panel" class="panel"></div>
+</aside>
+
+<dialog id="dlg"></dialog>
+<script type="module" src="app.js"></script>
+</body></html>

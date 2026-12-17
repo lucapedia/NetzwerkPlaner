@@ -1,0 +1,13 @@
+{
+  "name": "netzwerkplaner",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "adduser": "node server.js adduser"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  }
+}
